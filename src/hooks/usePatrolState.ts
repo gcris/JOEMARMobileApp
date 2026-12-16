@@ -27,7 +27,6 @@ import {
 
 import {
   supabase,
-  supabaseAdmin,
   isSupabaseConfigured,
 } from "../services/supabase";
 
@@ -37,6 +36,9 @@ import {
   checkMFAStatus,
   unenrollMFA,
 } from "../services/supabaseMFA";
+
+import { formatAppError } from "../utils/errorFormatter";
+import { withSupabaseRetry } from "../utils/retry";
 
 const { PatrolService } = NativeModules;
 
@@ -475,9 +477,14 @@ export const usePatrolState = () => {
   // PATROL SERVICE EVENTS
   // ============================================================
 
-  const emitter = new NativeEventEmitter(NativeModules.PatrolService);
+  // "PatrolService" only exists on Android; iOS registers "PatrolModule" (Expo).
+  // Guard so the missing module doesn't crash the app on iOS.
+  const emitter = NativeModules.PatrolService
+    ? new NativeEventEmitter(NativeModules.PatrolService)
+    : null;
 
   useEffect(() => {
+    if (!emitter) return;
     const subscription = emitter.addListener("PATROL_STOPPED", async () => {
       setIsPatrolStarting(true);
 
@@ -665,15 +672,19 @@ export const usePatrolState = () => {
     }
 
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password: passwordInput,
-      });
+      const { data, error } = await withSupabaseRetry(
+        () =>
+          supabase.auth.signInWithPassword({
+            email,
+            password: passwordInput,
+          }),
+        { label: "signInWithPassword" },
+      );
 
       if (error) {
         return {
           status: "ERROR",
-          message: error.message,
+          message: formatAppError(error, "login.signInWithPassword").message,
         };
       }
 
@@ -689,25 +700,39 @@ export const usePatrolState = () => {
       // Lookup personnel by the new relational link (personnel.user_id → auth.users.id).
       // Legacy accounts that predate this change may still have personnel.id == authUser.id
       // with a null user_id; fall back to that path so existing officers can still log in.
-      let { data: remoteProfile, error: profileErr } = await supabase
-        .from("personnel")
-        .select("*, rank(*), unit:unit!personnel_unit_id_fkey(*)")
-        .eq("user_id", authUser.id)
-        .maybeSingle();
-      
+      const profile = await withSupabaseRetry(
+        () =>
+          supabase
+            .from("personnel")
+            .select("*, rank(*), unit:unit!personnel_unit_id_fkey(*)")
+            .eq("user_id", authUser.id)
+            .maybeSingle(),
+        { label: "profile lookup" },
+      );
+      let { data: remoteProfile, error: profileErr } = profile;
+
       console.log("if remoteProfile has data: ", remoteProfile !== null);
 
       // Fallback: legacy account where user_id was never populated — id matched auth UUID
       if (!remoteProfile) {
-        const { data: legacyProfile } = await supabase
-          .from("personnel")
-          .select("*, rank(*), unit:unit!personnel_unit_id_fkey(*)")
-          .eq("id", authUser.id)
-          .maybeSingle();
-        remoteProfile = legacyProfile;
+        const legacy = await withSupabaseRetry(
+          () =>
+            supabase
+              .from("personnel")
+              .select("*, rank(*), unit:unit!personnel_unit_id_fkey(*)")
+              .eq("id", authUser.id)
+              .maybeSingle(),
+          { label: "legacy profile lookup" },
+        );
+        remoteProfile = legacy.data;
       }
 
-      if (profileErr) throw profileErr;
+      if (profileErr) {
+        return {
+          status: "ERROR",
+          message: formatAppError(profileErr, "login.profileLookup").message,
+        };
+      }
 
       if (!remoteProfile) {
         return { status: "NOT_FOUND" };
@@ -813,7 +838,7 @@ export const usePatrolState = () => {
 
       return {
         status: "ERROR",
-        message: e instanceof Error ? e.message : "Authentication failed.",
+        message: formatAppError(e, "login").message,
       };
     }
   };
@@ -972,7 +997,10 @@ export const usePatrolState = () => {
               } catch (e: any) {
                 console.error(e);
 
-                Alert.alert("SOS Failed", e.message ?? "Unable to send SOS.");
+                Alert.alert(
+                  "SOS Failed",
+                  formatAppError(e, "triggerEmergencySOS").message,
+                );
 
                 resolve(false);
               }
@@ -998,100 +1026,39 @@ export const usePatrolState = () => {
     viber_number: string;
     password?: string;
     photoUri: string;
-  }): Promise<{
-    success: boolean;
-    message: string;
-  }> => {
+  }): Promise<{ success: boolean; message: string }> => {
     try {
       const token = await FCMModule.getToken();
 
-      const candidate = await findCandidatePersonnel(
-        registrationData.badge_number,
-        registrationData.rank_id,
-        registrationData.unit_id,
-      );
-
-      if (!candidate) {
-        return {
-          success: false,
-          message: "Personnel record not found.",
-        };
-      }
-
-      // Create an auth user with a freshly-generated Supabase UUID (do NOT reuse
-      // candidate.id — it is the permanent operational ID and must stay unchanged).
-      // Then link the personnel row via the new user_id column.
-      const { data: createdAuth, error: authError } = await supabaseAdmin.auth.admin.createUser({
-        email: registrationData.email,
-        password: registrationData.password ?? "",
-        email_confirm: true,
-      });
-
-      if (authError) throw authError;
-
-      const newAuthUserId = createdAuth?.user?.id;
-      if (newAuthUserId) {
-        await supabase
-          .from("personnel")
-          .update({ user_id: newAuthUserId, email: registrationData.email })
-          .eq("id", candidate.id);
-      }
-
+      let photo_base64: string | undefined;
       if (registrationData.photoUri) {
         const resized = await manipulateAsync(
           registrationData.photoUri,
-          [
-            {
-              resize: {
-                width: 800,
-              },
-            },
-          ],
-          {
-            compress: 0.7,
-            format: SaveFormat.JPEG,
-          },
+          [{ resize: { width: 800 } }],
+          { compress: 0.7, format: SaveFormat.JPEG },
         );
-
-        const base64 = await FileSystem.readAsStringAsync(resized.uri, {
+        photo_base64 = await FileSystem.readAsStringAsync(resized.uri, {
           encoding: FileSystem.EncodingType.Base64,
         });
-
-        const fileName = `${Date.now()}.jpg`;
-
-        const { data, error } = await supabase.storage
-          .from("personnel-photos")
-          .upload(fileName, decode(base64), {
-            contentType: "image/jpeg",
-            upsert: true,
-          });
-
-        if (error) throw error;
-
-        const { data: url } = supabase.storage
-          .from("personnel-photos")
-          .getPublicUrl(data.path);
-
-        await supabase
-          .from("personnel")
-          .update({
-            photo_url: url.publicUrl,
-            fcm_token: token,
-          })
-          .eq("id", candidate.id);
       }
 
-      return {
-        success: true,
-        message: "Registration successful.",
-      };
+      const { data, error } = await supabase.functions.invoke("register", {
+        body: {
+          email: registrationData.email,
+          password: registrationData.password,
+          badge_number: registrationData.badge_number,
+          rank_id: registrationData.rank_id,
+          unit_id: registrationData.unit_id,
+          fcm_token: token,
+          photo_base64,
+        },
+      });
+      if (error) throw error;
+
+      return data as { success: boolean; message: string };
     } catch (e: any) {
       console.error(e);
-
-      return {
-        success: false,
-        message: e.message,
-      };
+      return { success: false, message: formatAppError(e, "registerUser").message };
     }
   };
 
@@ -1197,9 +1164,10 @@ export const usePatrolState = () => {
 
       setIsPatrolStarting(false);
     } catch (err: any) {
+      console.error("[usePatrolState] togglePatrol error:", err);
       Alert.alert(
         "Service Error",
-        err.message ?? "Unable to control patrol service.",
+        formatAppError(err, "togglePatrolService").message,
       );
 
       setIsPatrolStarting(false);
@@ -1404,8 +1372,7 @@ const toPendingPersonnel = (pUser: Personnel): Personnel => ({
 
       return true;
     } catch (e: unknown) {
-      const message =
-        e instanceof Error ? e.message : "An error occurred while enabling MFA.";
+      const message = formatAppError(e, "enable2FA").message;
 
       console.error("enable2FA failed:", message, e);
 
@@ -1468,8 +1435,7 @@ const toPendingPersonnel = (pUser: Personnel): Personnel => ({
 
       Alert.alert(
         "Disable Error",
-        e?.message ??
-          "An error occurred while disabling Supabase multi-factor authentication.",
+        formatAppError(e, "disable2FA").message,
       );
     }
   };

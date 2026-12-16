@@ -11,14 +11,14 @@ const CLIENT_EMAIL = Deno.env.get("FIREBASE_CLIENT_EMAIL");
 const PRIVATE_KEY = Deno.env.get("FIREBASE_PRIVATE_KEY")?.replace(/\\n/g, "\n");
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const SUPABASE_SECRET_KEYS = Deno.env.get("SUPABASE_SECRET_KEYS");
 
 if (
   !PROJECT_ID ||
   !CLIENT_EMAIL ||
   !PRIVATE_KEY ||
   !SUPABASE_URL ||
-  !SUPABASE_SERVICE_ROLE_KEY
+  !SUPABASE_SECRET_KEYS
 ) {
   throw new Error("Missing required environment variables.");
 }
@@ -51,7 +51,7 @@ async function getAccessToken(): Promise<string> {
 // 3. SUPABASE ADMIN CLIENT
 // ============================================================
 
-const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SECRET_KEYS, {
   auth: {
     autoRefreshToken: false,
     persistSession: false,
@@ -59,7 +59,20 @@ const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
 });
 
 // ============================================================
-// 4. SEND FIREBASE CLOUD MESSAGING NOTIFICATION
+// 4. VALIDATE UUID
+// ============================================================
+
+function isValidUUID(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    )
+  );
+}
+
+// ============================================================
+// 5. SEND FIREBASE CLOUD MESSAGING NOTIFICATION
 // ============================================================
 
 async function sendFCM(
@@ -103,22 +116,18 @@ async function sendFCM(
 
   if (!response.ok) {
     console.error(`FCM request failed with HTTP ${response.status}:`, result);
-
-    throw new Error(`FCM HTTP ${response.status}: ${result}`);
+    throw new Error(`FCM HTTP ${response.status}`);
   }
-
-  console.log("FCM notification accepted by Firebase.");
 
   return result;
 }
 
 // ============================================================
-// 5. EDGE FUNCTION HANDLER
+// 6. EDGE FUNCTION HANDLER
 // ============================================================
 
 serve(async (req: Request): Promise<Response> => {
   try {
-    // Accept POST requests only.
     if (req.method !== "POST") {
       return Response.json(
         { success: false, error: "Method not allowed." },
@@ -143,17 +152,16 @@ serve(async (req: Request): Promise<Response> => {
 
     const record = payload?.record;
 
-    if (!record || !record.personnel_id) {
+    if (!record || !isValidUUID(record.personnel_id)) {
       return Response.json(
         {
           success: false,
-          error: "Missing record or personnel_id.",
+          error: "Missing or invalid personnel_id.",
         },
         { status: 400 },
       );
     }
 
-    // Ignore other patrol log events.
     if (record.duty_type !== "EMERGENCY_SOS") {
       return Response.json({
         success: true,
@@ -161,13 +169,16 @@ serve(async (req: Request): Promise<Response> => {
       });
     }
 
+    // IMPORTANT:
+    // record.personnel_id is personnel.id, NOT auth.users.id.
+
     console.log("Incoming SOS event:", {
       personnel_id: record.personnel_id,
       duty_type: record.duty_type,
     });
 
     // --------------------------------------------------------
-    // B. Fetch the SOS sender's personnel details
+    // B. Fetch SOS sender using permanent personnel ID
     // --------------------------------------------------------
 
     const { data: sender, error: senderError } = await supabaseAdmin
@@ -180,32 +191,21 @@ serve(async (req: Request): Promise<Response> => {
       console.error("Failed to fetch SOS sender:", senderError);
 
       return Response.json(
-        {
-          success: false,
-          error: "Unable to fetch SOS sender.",
-        },
+        { success: false, error: "Unable to fetch SOS sender." },
         { status: 500 },
       );
     }
 
     if (!sender) {
       return Response.json(
-        {
-          success: false,
-          error: "SOS sender was not found.",
-        },
+        { success: false, error: "SOS sender was not found." },
         { status: 404 },
       );
     }
 
     if (!sender.unit_id) {
-      console.error("SOS sender has no assigned unit.");
-
       return Response.json(
-        {
-          success: false,
-          error: "SOS sender has no assigned unit.",
-        },
+        { success: false, error: "SOS sender has no assigned unit." },
         { status: 400 },
       );
     }
@@ -219,29 +219,25 @@ serve(async (req: Request): Promise<Response> => {
     const rankPrefix = rankData?.rank_name || "Officer";
     const senderName = `${rankPrefix} ${sender.fullname || "Unknown"}`;
 
-    console.log("SOS sender:", senderName);
-    console.log("SOS sender unit:", sender.unit_id);
-
     // --------------------------------------------------------
-    // D. Find eligible recipients IN THE SAME UNIT ONLY
+    // D. Find eligible recipients in the same unit
     // --------------------------------------------------------
 
     const { data: recipients, error: recipientsError } = await supabaseAdmin
       .from("personnel")
       .select("id, fcm_token")
       .eq("unit_id", sender.unit_id)
-      .neq("id", record.personnel_id)
+      .neq("id", sender.id)
       .eq("is_approved", true)
       .eq("is_blocked", false)
+      .eq("is_online", true)
       .not("fcm_token", "is", null);
 
     if (recipientsError) {
       console.error("Failed to fetch SOS recipients:", recipientsError);
-
       throw recipientsError;
     }
 
-    // Remove empty and duplicate tokens.
     const tokens = [
       ...new Set(
         (recipients ?? [])
@@ -264,7 +260,7 @@ serve(async (req: Request): Promise<Response> => {
     }
 
     // --------------------------------------------------------
-    // E. Obtain Firebase token and send notifications
+    // E. Send notifications
     // --------------------------------------------------------
 
     const accessToken = await getAccessToken();
@@ -277,9 +273,8 @@ serve(async (req: Request): Promise<Response> => {
     };
 
     let sentCount = 0;
-    const failedTokens: string[] = [];
+    let failedCount = 0;
 
-    // Send individually so one failure doesn't stop the others.
     for (const token of tokens) {
       try {
         await sendFCM(
@@ -292,31 +287,33 @@ serve(async (req: Request): Promise<Response> => {
 
         sentCount++;
       } catch (error) {
-        console.error("Failed to send SOS to an FCM token:", error);
-        failedTokens.push(token);
+        failedCount++;
+
+        // Never log the actual FCM token.
+        console.error("FCM delivery failed:", error);
       }
     }
 
     // --------------------------------------------------------
-    // F. Return send results
+    // F. Return results
     // --------------------------------------------------------
 
-    console.log("SOS push notification results:", {
+    console.log("SOS notification results:", {
       unit_id: sender.unit_id,
       eligibleTokens: tokens.length,
       sentCount,
-      failedCount: failedTokens.length,
+      failedCount,
     });
 
     return Response.json({
-      success: failedTokens.length === 0,
+      success: failedCount === 0,
       remarks:
-        failedTokens.length === 0
+        failedCount === 0
           ? "SOS notifications sent successfully."
           : "SOS notifications sent with some failures.",
       recipientCount: tokens.length,
       sentCount,
-      failedCount: failedTokens.length,
+      failedCount,
     });
   } catch (error) {
     console.error("SOS Edge Function error:", error);

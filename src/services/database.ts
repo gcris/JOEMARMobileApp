@@ -1,6 +1,7 @@
 import { supabase, isSupabaseConfigured } from "./supabase";
 import { Personnel, Schedule, PersonnelLog } from "../types";
 import NetInfo from "@react-native-community/netinfo";
+import { withSupabaseRetry } from "../utils/retry";
 
 const checkInternetBeforeAction = async (): Promise<boolean | null> => {
   const state = await NetInfo.fetch();
@@ -93,11 +94,15 @@ export const getPersonnelByBadge = async (
   badgeNumber: string,
 ): Promise<Personnel | null> => {
   try {
-    const { data, error } = await supabase
-      .from("personnel")
-      .select(PERSONNEL_WITH_RELATIONS)
-      .eq("badge_number", badgeNumber)
-      .single();
+    const { data, error } = await withSupabaseRetry(
+      () =>
+        supabase
+          .from("personnel")
+          .select(PERSONNEL_WITH_RELATIONS)
+          .eq("badge_number", badgeNumber)
+          .single(),
+      { label: "getPersonnelByBadge" },
+    );
 
     if (error && error.code !== "PGRST116") {
       throw error;
@@ -117,11 +122,15 @@ export const getPersonnelByEmail = async (
   email: string,
 ): Promise<Personnel | null> => {
   try {
-    const { data, error } = await supabase
-      .from("personnel")
-      .select(PERSONNEL_WITH_RELATIONS)
-      .eq("email", email.toLowerCase())
-      .single();
+    const { data, error } = await withSupabaseRetry(
+      () =>
+        supabase
+          .from("personnel")
+          .select(PERSONNEL_WITH_RELATIONS)
+          .eq("email", email.toLowerCase())
+          .single(),
+      { label: "getPersonnelByEmail" },
+    );
 
     if (error && error.code !== "PGRST116") {
       throw error;
@@ -143,13 +152,17 @@ export const findCandidatePersonnel = async (
   unitId: string,
 ): Promise<Personnel | null> => {
   try {
-    const { data, error } = await supabase
-      .from("personnel")
-      .select(CANDIDATE_COLUMNS)
-      .eq("badge_number", badgeNumber.toUpperCase())
-      .eq("rank_id", rankId)
-      .eq("unit_id", unitId)
-      .single();
+    const { data, error } = await withSupabaseRetry(
+      () =>
+        supabase
+          .from("personnel")
+          .select(CANDIDATE_COLUMNS)
+          .eq("badge_number", badgeNumber.toUpperCase())
+          .eq("rank_id", rankId)
+          .eq("unit_id", unitId)
+          .single(),
+      { label: "findCandidatePersonnel" },
+    );
 
     if (error && error.code !== "PGRST116") {
       throw error;
@@ -498,7 +511,7 @@ export const getPatrolLogs = async (
     );
 
     const yesterdayStart = new Date(todayStart);
-    yesterdayStart.setDate(yesterdayStart.getDate() - 10);
+    yesterdayStart.setDate(yesterdayStart.getDate() - 2);
 
     const tomorrowStart = new Date(todayStart);
     tomorrowStart.setDate(tomorrowStart.getDate() + 1);
@@ -526,7 +539,10 @@ export const getPatrolLogs = async (
     // ============================================================
 
     const [firstRes, personnelRes]: any[] = await Promise.all([
-      buildPageQuery(0, LOG_PAGE_SIZE - 1, true),
+      withSupabaseRetry(
+        () => buildPageQuery(0, LOG_PAGE_SIZE - 1, true),
+        { label: "getPatrolLogs:page1" },
+      ),
       supabase
         .from("personnel")
         .select("fullname, rank(rank_name)")
@@ -575,7 +591,10 @@ export const getPatrolLogs = async (
 
           const results: any[] = await Promise.all(
             batch.map((offset) =>
-              buildPageQuery(offset, offset + LOG_PAGE_SIZE - 1, false),
+              withSupabaseRetry(
+                () => buildPageQuery(offset, offset + LOG_PAGE_SIZE - 1, false),
+                { label: `getPatrolLogs:parallel@${offset}` },
+              ),
             ),
           );
 
@@ -592,10 +611,9 @@ export const getPatrolLogs = async (
         let from = LOG_PAGE_SIZE;
 
         while (true) {
-          const result: any = await buildPageQuery(
-            from,
-            from + LOG_PAGE_SIZE - 1,
-            false,
+          const result: any = await withSupabaseRetry(
+            () => buildPageQuery(from, from + LOG_PAGE_SIZE - 1, false),
+            { label: `getPatrolLogs:sequential@${from}` },
           );
 
           if (result.error) {

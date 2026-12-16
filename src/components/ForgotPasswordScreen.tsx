@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { getStyles, getThemeColors } from "../theme/styles";
 import { supabase, isSupabaseConfigured } from "../services/supabase";
+import { formatAppError } from "../utils/errorFormatter";
 
 interface ForgotPasswordScreenProps {
   isDarkTheme: boolean;
@@ -70,9 +71,12 @@ export const ForgotPasswordScreen = ({
       // if (result.success) { ... }
     } catch (error: any) {
       console.error("Error sending reset link:", error);
+
+      // Security: never reveal whether the email exists or raw diagnostic text.
+      const formatted = formatAppError(error, "ForgotPasswordScreen");
+
       let errorMessage = "Failed to send reset link. Please try again.";
 
-      // Handle specific Supabase errors
       if (error.message) {
         if (error.message.includes("invalid email")) {
           errorMessage = "Please enter a valid email address";
@@ -81,7 +85,7 @@ export const ForgotPasswordScreen = ({
           errorMessage =
             "If the email exists in our system, you will receive a reset link";
         } else {
-          errorMessage = `Error: ${error.message}`;
+          errorMessage = formatted.message;
         }
       }
 

@@ -28,6 +28,7 @@ const MAP_STYLE_URL =
 interface PatrolMapProps {
   logs: PersonnelLog[];
   isDarkTheme: boolean;
+  onRefreshLogs?: () => void;
 }
 
 interface LogSession {
@@ -42,6 +43,7 @@ interface LogSession {
 
 
 const ROUTE_SIMPLIFY_TOLERANCE_METERS = 5;
+const SESSION_GAP_MINUTES = 20;
 
 const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
 
@@ -135,7 +137,11 @@ const simplifyDouglasPeucker = (
 };
 
 
-export const PatrolMap: React.FC<PatrolMapProps> = ({ logs, isDarkTheme }) => {
+export const PatrolMap: React.FC<PatrolMapProps> = ({
+  logs,
+  isDarkTheme,
+  onRefreshLogs,
+}) => {
   const theme = useMemo(
     () => ({
       background: isDarkTheme ? "#080F1C" : "#F8FAFC",
@@ -246,7 +252,7 @@ export const PatrolMap: React.FC<PatrolMapProps> = ({ logs, isDarkTheme }) => {
       const differenceMinutes = (currentTime - previousTime) / (1000 * 60);
       const dutyChanged = (previousLog.dutyType ?? "") !== (log.dutyType ?? "");
 
-      if (differenceMinutes >= 10 || dutyChanged) {
+      if (differenceMinutes >= SESSION_GAP_MINUTES || dutyChanged) {
         const sessionNumber = result.length + 1;
         result.push({
           id: `${selectedDate}-session-${sessionNumber}`,
@@ -546,6 +552,7 @@ export const PatrolMap: React.FC<PatrolMapProps> = ({ logs, isDarkTheme }) => {
                     const session = sessions.find(
                       (s) => s.id === selectedSession,
                     );
+                  console.log("Selected session:", session);
                     return session
                       ? `Session ${session.sessionNumber} · ${session.dutyType || ""}`
                       : "All Sessions";
@@ -554,6 +561,16 @@ export const PatrolMap: React.FC<PatrolMapProps> = ({ logs, isDarkTheme }) => {
           </View>
           <Ionicons name="chevron-down" size={16} color="#64748B" />
         </TouchableOpacity>
+
+        {onRefreshLogs && (
+          <TouchableOpacity
+            style={styles.filterIconButton}
+            onPress={onRefreshLogs}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="refresh" size={18} color="#2563EB" />
+          </TouchableOpacity>
+        )}
       </View>
 
       <View style={styles.mapContainer}>
@@ -684,7 +701,7 @@ export const PatrolMap: React.FC<PatrolMapProps> = ({ logs, isDarkTheme }) => {
               <View>
                 <Text style={styles.modalTitle}>Select Session</Text>
                 <Text style={styles.modalSubtitle}>
-                  A new session starts after 10 minutes
+                  A new session starts after {SESSION_GAP_MINUTES} minutes
                 </Text>
               </View>
 
@@ -795,6 +812,16 @@ const getStyles = (isDarkTheme: boolean) =>
       alignItems: "center",
       paddingHorizontal: 10,
       paddingVertical: 7,
+      borderRadius: 11,
+      backgroundColor: isDarkTheme ? "#172235" : "#F8FAFC",
+      borderWidth: 1,
+      borderColor: isDarkTheme ? "#26354A" : "#E2E8F0",
+    },
+    filterIconButton: {
+      minHeight: 48,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: 12,
       borderRadius: 11,
       backgroundColor: isDarkTheme ? "#172235" : "#F8FAFC",
       borderWidth: 1,

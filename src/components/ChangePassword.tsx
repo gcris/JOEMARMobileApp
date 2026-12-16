@@ -1,3 +1,4 @@
+import { formatAppError } from "../utils/errorFormatter";
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -204,7 +205,7 @@ const ChangePassword = ({
         } else {
           Alert.alert(
             "Password Change Failed",
-            error.message || "Unable to change your password.",
+            formatAppError(error, "ChangePassword").message,
           );
         }
 
@@ -241,7 +242,7 @@ const ChangePassword = ({
 
       Alert.alert(
         "Password Change Failed",
-        error?.message || "Unable to change your password. Please try again.",
+        formatAppError(error, "ChangePassword.catch").message,
       );
     } finally {
       setIsChangingPassword(false);

@@ -19,6 +19,7 @@ import { AccountScreen } from "./AccountScreen";
 import { PatrolMap } from "./PatrolMap/PatrolMap";
 import PatrolSummaryScreen from "./PatrolSummaryScreen";
 import { OnboardingView, OnboardingTourRef } from "./OnboardingView";
+import { TermsScreen } from "./TermsScreen";
 
 const DUTY_TYPES = [
   "Police Presence",
@@ -79,6 +80,7 @@ interface DashboardViewProps {
   onRequestBackground: () => Promise<boolean>;
   onEnableGpsInline: () => Promise<boolean>;
   activeDutyType: string;
+  onRefreshLogs?: () => void;
 }
 
 export const DashboardView = ({
@@ -102,12 +104,13 @@ export const DashboardView = ({
   onEnableGpsInline,
   setActiveDutyType,
   activeDutyType,
+  onRefreshLogs,
 }: DashboardViewProps) => {
   const themeStyles = getStyles(isDarkTheme);
   const colors = getThemeColors(isDarkTheme);
 
   const [activeNav, setActiveNav] = useState<
-    "home" | "sos" | "account" | "recent_logs" | "patrol_summary"
+    "home" | "sos" | "account" | "recent_logs" | "patrol_summary" | "terms"
   >("home");
 
   const [selectedDutyType, setSelectedDutyType] =
@@ -292,7 +295,11 @@ export const DashboardView = ({
 
       {activeNav === "recent_logs" ? (
         <View style={localStyles.recentLogsContainer}>
-          <PatrolMap logs={personnelLogs} isDarkTheme={isDarkTheme} />
+          <PatrolMap
+            logs={personnelLogs}
+            isDarkTheme={isDarkTheme}
+            onRefreshLogs={onRefreshLogs}
+          />
         </View>
       ) : (
         <ScrollView
@@ -1594,6 +1601,13 @@ export const DashboardView = ({
               unitId={personnel?.unitId ?? ""}
               personnelName={personnel?.fullname ?? ""}
               personnelRank={personnel?.rank?.rank_name ?? ""}
+            />
+          )}
+
+          {activeNav === "terms" && (
+            <TermsScreen
+              isDarkTheme={isDarkTheme}
+              onClose={() => setActiveNav("home")}
             />
           )}
         </ScrollView>

@@ -432,6 +432,7 @@ function MainApp({
     personnel,
     schedule,
     personnelLogs,
+    loadPersonnelLogs,
     patrolStatus,
     isGpsEnabled,
     foregroundGranted,
@@ -526,6 +527,7 @@ function MainApp({
         onEnableGpsInline={enableGpsInline}
         setActiveDutyType={setActiveDutyType}
         activeDutyType={activeDutyType!}
+        onRefreshLogs={loadPersonnelLogs}
       />
     </>
   );

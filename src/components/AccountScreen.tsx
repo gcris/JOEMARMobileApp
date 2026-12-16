@@ -22,6 +22,7 @@ import { getPersonnelById, savePersonnel } from "../services/database";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { decode } from "base64-arraybuffer";
 import ChangePassword from "./ChangePassword";
+import { TermsScreen } from "./TermsScreen";
 import { CustomAlert, CustomAlertProps } from "../helper/CustomAlert";
 type AlertOptions = Omit<CustomAlertProps, "visible"> & {
   visible: boolean;
@@ -60,6 +61,7 @@ export const AccountScreen = ({
   const [isImagePickerVisible, setIsImagePickerVisible] = useState(false);
 
   const [showChangePassword, setShowChangePassword] = useState(false);
+  const [showTerms, setShowTerms] = useState(false);
 
   const [focusedField, setFocusedField] = useState<string | null>(null);
 
@@ -846,6 +848,67 @@ export const AccountScreen = ({
               color={theme.secondary}
             />
           </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setShowTerms(true)}
+            activeOpacity={0.75}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              backgroundColor: theme.cardSecondary,
+              borderRadius: 13,
+              padding: 14,
+              borderWidth: 1,
+              borderColor: theme.border,
+              marginTop: 12,
+            }}
+          >
+            <View
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 10,
+                backgroundColor: theme.card,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Ionicons name="document-text-outline" size={20} color={theme.primary} />
+            </View>
+
+            <View
+              style={{
+                flex: 1,
+                marginLeft: 12,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 19,
+                  fontWeight: "700",
+                  color: theme.text,
+                }}
+              >
+                Terms and Conditions
+              </Text>
+
+              <Text
+                style={{
+                  fontSize: 16,
+                  color: theme.secondary,
+                  marginTop: 3,
+                }}
+              >
+                Review system terms and usage policy
+              </Text>
+            </View>
+
+            <Ionicons
+              name="chevron-forward"
+              size={20}
+              color={theme.secondary}
+            />
+          </TouchableOpacity>
         </View>
 
         {/* ================================================================ */}
@@ -930,6 +993,17 @@ export const AccountScreen = ({
             // refresh account data here if necessary
           }}
         />
+
+        <Modal
+          visible={showTerms}
+          animationType="slide"
+          onRequestClose={() => setShowTerms(false)}
+        >
+          <TermsScreen
+            isDarkTheme={isDarkTheme}
+            onClose={() => setShowTerms(false)}
+          />
+        </Modal>
       </ScrollView>
       <CustomAlert {...alertConfig} isDarkTheme={isDarkTheme} />
     </KeyboardAvoidingView>

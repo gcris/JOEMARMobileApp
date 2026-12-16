@@ -23,6 +23,7 @@ import { getStyles } from "../theme/styles";
 import { getOTPAuthUri, checkMFAStatus } from "../services/supabaseMFA";
 
 import { LoginResult, usePatrolState } from "../hooks/usePatrolState";
+import { formatAppError } from "../utils/errorFormatter";
 
 // IMPORTANT:
 // Change this import to wherever your Supabase client is located.
@@ -692,9 +693,7 @@ export const LoginView = ({
 
       Alert.alert(
         "Verification Error",
-        error instanceof Error
-          ? error.message
-          : "Failed to verify the authenticator code.",
+        formatAppError(error, "MFA Setup Verification").message,
       );
     } finally {
       setMfaSetupLoading(false);

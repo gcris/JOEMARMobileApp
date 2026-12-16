@@ -10,6 +10,8 @@ import {
 import { getStyles, getThemeColors } from "../theme/styles";
 import { getRanks, getUnits } from "../services/database";
 import { PersonnelPhotoPicker } from "./PersonnelPhotoPicker";
+import { TermsScreen } from "./TermsScreen";
+import { Modal } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 interface RegisterViewProps {
@@ -68,6 +70,7 @@ export const RegisterView = ({
   const [showUnitDropdown, setShowUnitDropdown] = useState(false);
 
   const [loading, setLoading] = useState(false);
+  const [showTerms, setShowTerms] = useState(false);
   const [selectedImageUri, setSelectedImageUri] = useState<string | undefined>(
     undefined,
   );
@@ -707,8 +710,48 @@ export const RegisterView = ({
               Sign in me instead
             </Text>
           </TouchableOpacity>
+
+          <TouchableOpacity
+            style={{
+              alignItems: "center",
+              marginTop: 18,
+              paddingVertical: 8,
+            }}
+            onPress={() => setShowTerms(true)}
+            activeOpacity={0.7}
+          >
+            <Text
+              style={{
+                fontSize: 14,
+                color: isDarkTheme ? "#94A3B8" : "#64748B",
+                textAlign: "center",
+              }}
+            >
+              By registering, you agree to the{" "}
+              <Text
+                style={{
+                  color: isDarkTheme ? "#FACC15" : "#1E3A8A",
+                  fontWeight: "bold",
+                  textDecorationLine: "underline",
+                }}
+              >
+                Terms and Conditions
+              </Text>
+            </Text>
+          </TouchableOpacity>
         </View>
       </ScrollView>
-          </SafeAreaView>
+
+      <Modal
+        visible={showTerms}
+        animationType="slide"
+        onRequestClose={() => setShowTerms(false)}
+      >
+        <TermsScreen
+          isDarkTheme={isDarkTheme}
+          onClose={() => setShowTerms(false)}
+        />
+      </Modal>
+    </SafeAreaView>
   );
 };
